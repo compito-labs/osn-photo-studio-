@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -440,11 +440,15 @@ function* renderSteps(src, role, o, scale) {
   const cv = document.createElement('canvas');
   const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
   if (role === 'wiam') {
-    /* original photo size, no crop, no resize, no filter: frame only on photos
-       whose aspect is approximately the frame's; others pass through untouched */
+    /* original photo size, no crop, no resize: the chosen filter is graded onto
+       the photo first, then the frame goes on top (frame itself unfiltered).
+       Frame only on photos whose aspect is approximately the frame's. */
     cv.width = Math.max(1, Math.round(imgW(src) * scale)); cv.height = Math.max(1, Math.round(imgH(src) * scale));
     ctx.drawImage(src, 0, 0, cv.width, cv.height);
     yield;
+    const isoW = o.filter && o.filter.iso;
+    if (isoW && isoW.on && isoW.mask) { applyIsolation(ctx, cv, isoW, 'cover'); yield; }
+    yield* gradeSteps(ctx, cv.width, cv.height, o.filter);
     if (frameFits(src, t)) ctx.drawImage(t, 0, 0, cv.width, cv.height);
     return cv;
   }
@@ -824,7 +828,7 @@ function makeBatches(files, size) {
   const out = []; for (let s0 = 0; s0 < files.length; s0 += n) out.push(files.slice(s0, s0 + n));
   return out;
 }
-const isDirty = () => tplMode() !== 'wiam' && state.items.length > 1 && !sameSnap(draftSnap(), state.applied);
+const isDirty = () => state.items.length > 1 && !sameSnap(draftSnap(), state.applied);
 /* one big button: "apply to all" while the preview filter is not applied yet, otherwise "share all";
    it stays disabled while photos are still being prepared, so a tap always finds them ready */
 function updateShareBtn() {
