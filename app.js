@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '15';
+const APP_VERSION = '16';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -16,7 +16,7 @@ const banner = (msg, level) => {
   if (document.body) make(); else document.addEventListener('DOMContentLoaded', make);
 };
 window.addEventListener('error', e => { if (e.message && !/ResizeObserver/.test(e.message)) banner('حدث خطأ في التطبيق: ' + e.message, 'error'); });
-window.addEventListener('unhandledrejection', e => { const m = e.reason && (e.reason.message || String(e.reason)); if (m && !/Abort/.test(m)) banner('حدث خطأ في التطبيق: ' + m, 'error'); });
+window.addEventListener('unhandledrejection', e => { const m = e.reason && (e.reason.message || String(e.reason)); if (m && !/Abort|load blob/.test(m)) banner('حدث خطأ في التطبيق: ' + m, 'error'); });
 
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -199,16 +199,35 @@ const roleFor = (i, src) => {
 const tplReady = () => { const m = tplMode(); return m === 'classic' ? !!(ov.cover && ov.minimal) : m === 'auto' ? !!(ov.cover && ov.minimal && ov.wiam) : !!ov[m]; };
 
 /* ---------- image loading ---------- */
-const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('load ' + src.slice(0, 40))); i.src = src; });
-async function loadBitmap(file) {
-  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { /* fallback */ }
-  const url = URL.createObjectURL(file);
-  try { return await loadImg(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 8000); }
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.decoding = 'async'; i.onload = () => res(i); i.onerror = () => rej(new Error('تعذّر تحميل صورة')); i.src = src; });
+/* Decode ONE photo at a time. maxDim>0 asks the decoder itself for a small
+   bitmap (scoring/preview/thumbs) so 46 full-size photos never sit decoded
+   in memory together; the final render still decodes at full original size. */
+async function loadBitmap(file, maxDim) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const opts = { imageOrientation: 'from-image' };
+      if (maxDim && file.size) { /* resize needs both dims; square cap keeps aspect via resizeQuality path below */ }
+      if (maxDim) return await createImageBitmap(file, { ...opts, resizeWidth: maxDim, resizeQuality: 'high' }).catch(() => createImageBitmap(file, opts));
+      return await createImageBitmap(file, opts);
+    } catch (e) { /* fall through to <img> */ }
+    const url = URL.createObjectURL(file);
+    try { const img = await loadImg(url); if (img.decode) { try { await img.decode(); } catch (e) {} } return img; }
+    catch (e) { if (attempt === 2) throw e; await sleep(250 * (attempt + 1)); }
+    finally { URL.revokeObjectURL(url); }
+  }
 }
+const thumbUrl = async (srcCanvas, w) => {
+  const s = Math.min(1, w / srcCanvas.width), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(srcCanvas.width * s)); c.height = Math.max(1, Math.round(srcCanvas.height * s));
+  c.getContext('2d').drawImage(srcCanvas, 0, 0, c.width, c.height);
+  const b = await toBlob(c, 0.72); c.width = c.height = 0;
+  return b ? URL.createObjectURL(b) : null;
+};
 async function ensureWork(it) {
   if (it.work) return it.work;
-  const bmp = await loadBitmap(it.file);
-  it.w = bmp.width; it.h = bmp.height;
+  const bmp = await loadBitmap(it.file, 1400);
+  if (!it.w) { /* resized bitmap: keep true size from a header-only probe later; aspect is what preview needs */ }
   const s = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
@@ -230,12 +249,13 @@ function placeholder() {
 
 /* ---------- picking the cover photo (sharpness, exposure, contrast, colour, framing) ---------- */
 async function scorePhoto(it) {
-  const bmp = await loadBitmap(it.file);
-  const iw = bmp.width, ih = bmp.height; it.w = iw; it.h = ih;
+  const bmp = await loadBitmap(it.file, 480);
+  const iw = bmp.width, ih = bmp.height; if (!it.w) { it.w = iw; it.h = ih; }
   const s = 160 / Math.max(iw, ih);
   const w = Math.max(8, Math.round(iw * s)), h = Math.max(8, Math.round(ih * s));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, w, h);
+  if (!it.thumb) { try { it.thumb = await thumbUrl(c, 240); } catch (e) {} }
   if (bmp.close) bmp.close();
   const d = x.getImageData(0, 0, w, h).data, n = w * h, L = new Float32Array(n);
   let sum = 0, clip = 0, chroma = 0;
@@ -277,7 +297,7 @@ async function scoreNew(list) {
       await sleep(0);
     }
   } finally { state.scoring--; }
-  if (!state.scoring) { if (!state.coverManual) pickCover(); else changed(); setStatus(''); }
+  if (!state.scoring) { renderStrip(); if (!state.coverManual) pickCover(); else changed(); setStatus(''); }
 }
 
 /* ---------- grading ---------- */
@@ -647,7 +667,7 @@ function renderStrip() {
   const strip = $('#strip'); strip.replaceChildren();
   state.items.forEach((it, i) => {
     const d = document.createElement('div'); d.className = 'th' + (i === state.cur ? ' on' : '');
-    const img = document.createElement('img'); img.src = it.url; img.alt = '';
+    const img = document.createElement('img'); img.loading = 'lazy'; img.decoding = 'async'; img.src = it.thumb || it.url; img.alt = '';
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.title = 'حذف';
     x.addEventListener('click', e => { e.stopPropagation(); removeItem(i); });
     d.append(img, x);
@@ -667,7 +687,7 @@ async function select(i) {
   renderStrip(); renderPresetThumbs(); schedule();
 }
 function removeItem(i) {
-  const [it] = state.items.splice(i, 1); URL.revokeObjectURL(it.url);
+  const [it] = state.items.splice(i, 1); URL.revokeObjectURL(it.url); if (it.thumb) URL.revokeObjectURL(it.thumb); it.work = null; it.mask = null;
   if (!state.items.length) { state.cover = 0; state.coverManual = false; clearResults(); }
   else if (i === state.cover) { state.coverManual = false; state.cover = Math.min(i, state.items.length - 1); pickCover(); }
   else if (i < state.cover) state.cover--;
@@ -687,7 +707,7 @@ function addFiles(list) {
   scoreNew(fresh);
 }
 function clearAll() {
-  state.items.forEach(i => URL.revokeObjectURL(i.url)); state.items = []; state.cover = 0; state.coverManual = false;
+  state.items.forEach(i => { URL.revokeObjectURL(i.url); if (i.thumb) URL.revokeObjectURL(i.thumb); i.work = null; i.mask = null; }); state.items = []; state.cover = 0; state.coverManual = false;
   clearResults(); select(-1); changed(); setStatus('');
 }
 
@@ -722,7 +742,7 @@ function renderViewer() {
   $('#vLabel').textContent = f.label + building;
   const th = $('#vThumbs');
   if (th.children.length !== n) {
-    th.replaceChildren(); resultFiles.forEach((g, k) => { const im = new Image(); im.src = g.url; im.alt = ''; im.addEventListener('click', () => { vIdx = k; renderViewer(); }); th.append(im); });
+    th.replaceChildren(); resultFiles.forEach((g, k) => { const im = new Image(); im.loading = 'lazy'; im.decoding = 'async'; im.src = g.thumb || g.url; im.alt = ''; im.addEventListener('click', () => { vIdx = k; renderViewer(); }); th.append(im); });
   }
   [...th.children].forEach((c, k) => c.classList.toggle('on', k === vIdx));
   const cur = th.children[vIdx]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -758,13 +778,13 @@ function wireViewer() {
 const resultFiles = [];
 function clearResults() {
   closeViewer(); resultFiles.length = 0; $('#rcount').textContent = ''; $('#dockView').hidden = true;
-  if (prepared) prepared.files.forEach(f => URL.revokeObjectURL(f.url));
+  if (prepared) prepared.files.forEach(f => { URL.revokeObjectURL(f.url); if (f.thumb) URL.revokeObjectURL(f.thumb); });
   prepared = null; $('#rgrid').replaceChildren(); $('#results').hidden = true; $('#barFill').style.width = '0'; updateShareBtn();
 }
 function addCard(f) {
   $('#results').hidden = false;
   const d = document.createElement('div'); d.className = 'rc';
-  const im = new Image(); im.src = f.url; im.alt = f.name; im.addEventListener('click', () => openViewer(resultFiles.indexOf(f)));
+  const im = new Image(); im.loading = 'lazy'; im.decoding = 'async'; im.src = f.thumb || f.url; im.alt = f.name; im.addEventListener('click', () => openViewer(resultFiles.indexOf(f)));
   resultFiles.push(f); $('#rcount').textContent = resultFiles.length + ' صورة'; $('#dockView').hidden = false;
   if (viewerOpen) renderViewer();
   const lb = document.createElement('div'); lb.className = 'lb'; lb.textContent = f.label;
@@ -806,11 +826,13 @@ async function buildPrepared(v0) {
     await overlaysReady;
     if (!tplReady()) throw new Error('ملف القالب المختار غير محمّل');
     const o = getOpts(true), q = +$('#quality').value / 100, order = orderedIdx(), files = [];
-    let skipped = 0;
+    let skipped = 0, failed = 0;
     for (let k = 0; k < order.length; k++) {
       if (v0 !== ver) return null;
       const i = order[k];
-      const bmp = await loadBitmap(state.items[i].file);
+      let bmp;
+      try { bmp = await loadBitmap(state.items[i].file); }
+      catch (e) { failed++; state.prog = `${k + 1}/${order.length}`; setStatus(`جاري التجهيز ${state.prog} (تُركت صورة تعذّر تحميلها)`); await sleep(60); continue; }
       state.items[i].w = bmp.width; state.items[i].h = bmp.height;
       const role = roleFor(i, bmp);
       if (role === 'wiam' && tplMode() !== 'auto' && !frameFits(bmp, ov.wiam)) { skipped++; if (bmp.close) bmp.close(); continue; }
@@ -826,17 +848,21 @@ async function buildPrepared(v0) {
       /* JPEG at the chosen quality (98 by default) for every role: PNG at full
          original size made 50+ photo shares huge and Facebook recompressed anyway */
       const blob = await toBlob(cv, Math.max(q, 0.98));
-      if (v0 !== ver) return null;
+      const th = blob ? await thumbUrl(cv, 360).catch(() => null) : null;
+      const outW = cv.width, outH = cv.height; cv.width = cv.height = 0;
+      if (i !== state.cur) { state.items[i].work = null; state.items[i].mask = null; }
+      if (!blob) { failed++; continue; }
+      if (v0 !== ver) { if (th) URL.revokeObjectURL(th); return null; }
       const name = `OSN_${pad(files.length + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.jpg`;
-      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: (role === 'cover' ? '⭐ الغلاف (إطار طويل)' : role === 'wiam' ? `إطار قصير ${files.length + 1}` : tplMode() === 'auto' ? `إطار طويل ${files.length + 1}` : `صورة ${k + 1}`) + ` (${cv.width}×${cv.height})`, file: new File([blob], name, { type: 'image/jpeg' }) };
+      const f = { srcIdx: i, name, blob, thumb: th, url: URL.createObjectURL(blob), label: (role === 'cover' ? '⭐ الغلاف (إطار طويل)' : role === 'wiam' ? `إطار قصير ${files.length + 1}` : tplMode() === 'auto' ? `إطار طويل ${files.length + 1}` : `صورة ${k + 1}`) + ` (${outW}×${outH})`, file: new File([blob], name, { type: 'image/jpeg' }) };
       files.push(f); addCard(f);
       $('#barFill').style.width = ((k + 1) / order.length * 100) + '%';
       state.prog = `${k + 1}/${order.length}`; setStatus(`جاري التجهيز ${state.prog}`); updateShareBtn();
-      await sleep(0);
+      await sleep(30); /* let the phone reclaim the full-size canvas before the next photo */
     }
     prepared = { v: v0, files, batches: null, batch: 0, size: null };
     renderStrip();
-    setStatus(files.length ? `✓ كل الصور معدّلة (${files.length}): الإطار المناسب + الفلتر على الكل، اضغط مشاركة.` + (skipped ? ` تُركت ${skipped} صورة لأن حجمها ليس قريبًا من حجم الإطار.` : '') : 'لا توجد صورة قريبة من حجم الإطار. اختر صورًا بنفس الحجم تقريبًا.');
+    setStatus(files.length ? `✓ كل الصور معدّلة (${files.length}): الإطار المناسب + الفلتر على الكل، اضغط مشاركة.` + (skipped ? ` تُركت ${skipped} صورة لأن حجمها ليس قريبًا من حجم الإطار.` : '') + (failed ? ` وتعذّر تحميل ${failed} صورة فتُركت.` : '') : 'لا توجد صورة قريبة من حجم الإطار. اختر صورًا بنفس الحجم تقريبًا.');
     return prepared;
   } finally { state.prepCount--; state.prog = ''; updateShareBtn(); }
 }
