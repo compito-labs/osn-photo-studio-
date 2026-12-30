@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#07090d">
-<meta name="osn-version" content="10">
+<meta name="osn-version" content="11">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 <script>
 window.osnBanner=function(msg,level){
   var make=function(){
@@ -57,30 +57,32 @@ window.osnBanner=function(msg,level){
       </div>
       <label class="fld"><span>القالب المستعمل</span>
         <select id="tplMode">
-          <option value="classic" selected>الغلاف + المينيماليست</option>
-          <option value="wiam">إطار الوئام الجديد — على كل الصور (4:3)</option>
+          <option value="classic" selected>الغلاف لصورة واحدة + المينيماليست للبقية</option>
+          <option value="cover">الغلاف المخصص وحده — على كل الصور</option>
+          <option value="minimal">المينيماليست الكبير وحده — على كل الصور</option>
+          <option value="wiam">الإطار الصغير (الوئام) وحده — على كل الصور (4:3)</option>
         </select>
       </label>
-      <p class="hint">ارفع إطارك بنفسك بجودته الأصلية. يُطبَّق فقط على الصور القريبة من حجم/نسبة الإطار (تقريبًا، ليس بالضبط)، بلا قصّ وبلا تصغير: النتيجة PNG بالحجم الأصلي للصورة وبدون فلتر.</p>
+      <p class="hint">كل قالب مستقل تمامًا: رفع واحد لا يغيّر الآخرين ولا يبدّل القالب المستعمل. ارفع إطار الوئام بنفسك بجودته الأصلية. يُطبَّق فقط على الصور القريبة من حجم/نسبة الإطار (تقريبًا، ليس بالضبط)، بلا قصّ وبلا تصغير: النتيجة PNG بالحجم الأصلي للصورة وبدون فلتر.</p>
       <div class="fld">
-        <span>إطار الوئام الخاص بي (ارفعه بجودته الأصلية)</span>
-        <div class="row">
-          <input type="file" id="wiamFile" accept="image/*">
-          <button class="link" id="wiamClear" type="button">الافتراضي</button>
-        </div>
-      </div>
-      <div class="fld">
-        <span>غلاف مخصص (PNG بوسط شفاف)</span>
+        <span>1) الغلاف المخصص وحده (PNG بوسط شفاف)</span>
         <div class="row">
           <input type="file" id="coverFile" accept="image/*">
           <button class="link" id="coverClear" type="button">الافتراضي</button>
         </div>
       </div>
       <div class="fld">
-        <span>مينيماليست مخصص (PNG بوسط شفاف)</span>
+        <span>2) المينيماليست الكبير وحده (PNG بوسط شفاف)</span>
         <div class="row">
           <input type="file" id="minFile" accept="image/*">
           <button class="link" id="minClear" type="button">الافتراضي</button>
+        </div>
+      </div>
+      <div class="fld">
+        <span>3) الإطار الصغير — الوئام وحده (ارفعه بجودته الأصلية)</span>
+        <div class="row">
+          <input type="file" id="wiamFile" accept="image/*">
+          <button class="link" id="wiamClear" type="button">الافتراضي</button>
         </div>
       </div>
       <label class="fld"><span>ملاءمة الصورة داخل القالب</span>
@@ -202,11 +204,11 @@ window.osnBanner=function(msg,level){
 </div>
 
 <script src="jszip.min.js"></script>
-<script src="frame-data.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="frame-data.js?v=11"></script>
+<script src="app.js?v=11"></script>
 <script>
 (function(){
-  if(window.OSN_VERSION==='10')return;
+  if(window.OSN_VERSION==='11')return;
   var show=function(){window.osnBanner&&window.osnBanner('\u26a0\ufe0f ملف app.js في GitHub قديم أو غير مرفوع. ارفع app.js الجديد من ملف ZIP ثم أعد فتح الصفحة.','error');};
   var tried=false;try{tried=sessionStorage.getItem('osn-heal')==='1';}catch(e){}
   if(tried||!('serviceWorker' in navigator)||!window.caches){show();return;}
