@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
