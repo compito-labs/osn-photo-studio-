@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#07090d">
-<meta name="osn-version" content="14">
+<meta name="osn-version" content="15">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 <script>
 window.osnBanner=function(msg,level){
   var make=function(){
@@ -96,7 +96,7 @@ window.osnBanner=function(msg,level){
 
     <section class="card">
       <h2><em class="stp">⚙</em>الجودة والمشاركة</h2>
-      <label class="rng"><span>الجودة</span><input type="range" id="quality" min="60" max="100" value="92"><output></output></label>
+      <label class="rng"><span>الجودة</span><input type="range" id="quality" min="85" max="100" value="98"><output></output></label>
       <label class="fld"><span>عدد الصور في كل مشاركة</span>
         <select id="batch">
           <option value="999" selected>الكل (حتى 52 صورة دفعة واحدة)</option>
@@ -156,7 +156,7 @@ window.osnBanner=function(msg,level){
         <label class="rng"><span>التباين</span><input type="range" id="con" min="-30" max="30" value="0"><output></output></label>
         <label class="rng"><span>التشبع</span><input type="range" id="sat" min="-60" max="60" value="0"><output></output></label>
         <label class="rng"><span>دفء/برودة</span><input type="range" id="warm" min="-100" max="100" value="0"><output></output></label>
-        <label class="rng"><span>حبيبات الفيلم</span><input type="range" id="grain" min="0" max="100" value="25"><output></output></label>
+        <label class="rng"><span>حبيبات الفيلم</span><input type="range" id="grain" min="0" max="100" value="0"><output></output></label>
         <label class="rng"><span>الحدة</span><input type="range" id="sharp" min="0" max="100" value="50"><output></output></label>
         <label class="rng"><span>تعتيم الأطراف</span><input type="range" id="vig" min="0" max="100" value="35"><output></output></label>
       </details>
@@ -205,11 +205,11 @@ window.osnBanner=function(msg,level){
 </div>
 
 <script src="jszip.min.js"></script>
-<script src="frame-data.js?v=14"></script>
-<script src="app.js?v=14"></script>
+<script src="frame-data.js?v=15"></script>
+<script src="app.js?v=15"></script>
 <script>
 (function(){
-  if(window.OSN_VERSION==='14')return;
+  if(window.OSN_VERSION==='15')return;
   var show=function(){window.osnBanner&&window.osnBanner('\u26a0\ufe0f ملف app.js في GitHub قديم أو غير مرفوع. ارفع app.js الجديد من ملف ZIP ثم أعد فتح الصفحة.','error');};
   var tried=false;try{tried=sessionStorage.getItem('osn-heal')==='1';}catch(e){}
   if(tried||!('serviceWorker' in navigator)||!window.caches){show();return;}

@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -37,7 +37,8 @@ async function runAsync(g, abort) {
 }
 const toBlob = (cv, q) => new Promise(r => cv.toBlob(r, 'image/jpeg', q));
 
-const OUT_W = 1080;
+const PREVIEW_W = 1080;
+const MAX_OUT_LONG = 4096; /* safety cap only: typical phone photos keep their full original size */
 const PREVIEW_SCALE = 0.45;
 const ZIP_PART = 60;
 const SHARE_BATCH = 10;
@@ -351,7 +352,7 @@ function* gradeSteps(ctx, w, h, f) {
     }
   }
   if (f.grain) {
-    const amp = f.grain * 255 * 0.16;
+    const amp = f.grain * 255 * 0.08; /* gentler: heavy grain read as lost quality and bloated JPEGs */
     for (let s0 = 0; s0 < d.length; s0 += 262144) {
       const e0 = Math.min(d.length, s0 + 262144);
       for (let i = s0; i < e0; i += 4) {
@@ -468,7 +469,18 @@ function* renderSteps(src, role, o, scale) {
     if (tplMode() === 'auto' || frameFits(src, t)) ctx.drawImage(t, 0, 0, cv.width, cv.height);
     return cv;
   }
-  const W = OUT_W, H = Math.round(W * imgH(t) / imgW(t));
+  /* final output keeps the photo's original pixel count (was fixed 1080 wide,
+     which threw away most of a phone photo). The frame aspect is kept, so the
+     canvas area matches the source area; preview stays light at PREVIEW_W. */
+  const tplA = imgW(t) / imgH(t);
+  let W, H;
+  if (scale < 1) { W = PREVIEW_W; H = Math.round(W / tplA); }
+  else {
+    W = Math.sqrt(imgW(src) * imgH(src) * tplA); H = W / tplA;
+    const cap = Math.min(1, MAX_OUT_LONG / Math.max(W, H)); W *= cap; H *= cap;
+    if (W < PREVIEW_W) { H *= PREVIEW_W / W; W = PREVIEW_W; }
+    W = Math.round(W / 2) * 2; H = Math.round(H / 2) * 2;
+  }
   cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
   drawFit(ctx, src, cv.width, cv.height, o.fit);
   yield;
@@ -811,12 +823,12 @@ async function buildPrepared(v0) {
       const cv = await runAsync(renderSteps(bmp, role, oi, 1), () => v0 !== ver);
       if (bmp.close) bmp.close();
       if (!cv || v0 !== ver) return null;
-      const blob = role === 'wiam'
-        ? await new Promise(r => cv.toBlob(r, 'image/png'))
-        : await toBlob(cv, q);
+      /* JPEG at the chosen quality (98 by default) for every role: PNG at full
+         original size made 50+ photo shares huge and Facebook recompressed anyway */
+      const blob = await toBlob(cv, Math.max(q, 0.98));
       if (v0 !== ver) return null;
-      const name = `OSN_${pad(files.length + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.${role === 'wiam' ? 'png' : 'jpg'}`;
-      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف (إطار طويل)' : role === 'wiam' ? `إطار قصير ${files.length + 1} (${cv.width}×${cv.height})` : tplMode() === 'auto' ? `إطار طويل ${files.length + 1}` : `صورة ${k + 1}`, file: new File([blob], name, { type: role === 'wiam' ? 'image/png' : 'image/jpeg' }) };
+      const name = `OSN_${pad(files.length + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.jpg`;
+      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: (role === 'cover' ? '⭐ الغلاف (إطار طويل)' : role === 'wiam' ? `إطار قصير ${files.length + 1}` : tplMode() === 'auto' ? `إطار طويل ${files.length + 1}` : `صورة ${k + 1}`) + ` (${cv.width}×${cv.height})`, file: new File([blob], name, { type: 'image/jpeg' }) };
       files.push(f); addCard(f);
       $('#barFill').style.width = ((k + 1) / order.length * 100) + '%';
       state.prog = `${k + 1}/${order.length}`; setStatus(`جاري التجهيز ${state.prog}`); updateShareBtn();
@@ -1011,6 +1023,9 @@ function init() {
   const v = $('#ver'); if (v) v.textContent = 'الإصدار ' + APP_VERSION;
   restore();
   try { if (!localStorage.getItem('osn-auto-frame-v14')) { $('#tplMode').value = 'auto'; localStorage.setItem('osn-auto-frame-v14', '1'); } } catch (e) { $('#tplMode').value = 'auto'; }
+  /* v15 quality fix: old saved defaults (JPEG 92 + heavy film grain) were the
+     main quality loss; reset them once to max quality / no grain */
+  try { if (!localStorage.getItem('osn-quality-v15')) { $('#quality').value = 98; $('#grain').value = 0; localStorage.setItem('osn-quality-v15', '1'); } } catch (e) { $('#quality').value = 98; $('#grain').value = 0; }
   syncOutputs(); state.applied = draftSnap(); save();
   $('#files').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
   const drop = $('#drop');
