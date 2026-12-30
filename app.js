@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -43,7 +43,10 @@ const ZIP_PART = 60;
 const SHARE_BATCH = 10;
 const PREP_DELAY = 1200;
 const DEFAULT_SRC = { cover: 'cover.png', minimal: 'minimal.png' };
-const LS_KEY = { cover: 'osn-cover', minimal: 'osn-page2' };
+const LS_KEY = { cover: 'osn-cover', minimal: 'osn-page2', wiam: 'osn-wiam-frame' };
+const FRAME_ASPECT_TOL = 0.12; /* approximate size only: within 12% of the frame aspect */
+const imgW = i => i.naturalWidth || i.width, imgH = i => i.naturalHeight || i.height;
+const frameFits = (src, t) => Math.abs((imgW(src)/imgH(src)) / (imgW(t)/imgH(t)) - 1) <= FRAME_ASPECT_TOL;
 
 /* ---------- sports + cinematic filters (48) ---------- */
 const N = { bright: 1, contrast: 1, sat: 1, shadow: [0, 0, 0], hi: [0, 0, 0], fade: 0, grain: 0, vig: 0, warm: 0, grass: 0, sky: 0, duo: 0, dk: [0, 0, 0], lt: [1, 1, 1], sharp: 0, glow: 0, clarity: 0 };
@@ -417,10 +420,19 @@ async function ensureMask(it, cv) {
 }
 function* renderSteps(src, role, o, scale) {
   const t = role === 'wiam' ? ov.wiam : role === 'cover' ? ov.cover : ov.minimal;
-  const W = OUT_W, H = Math.round(W * t.naturalHeight / t.naturalWidth);
   const cv = document.createElement('canvas');
-  cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
   const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+  if (role === 'wiam') {
+    /* original photo size, no crop, no resize, no filter: frame only on photos
+       whose aspect is approximately the frame's; others pass through untouched */
+    cv.width = Math.max(1, Math.round(imgW(src) * scale)); cv.height = Math.max(1, Math.round(imgH(src) * scale));
+    ctx.drawImage(src, 0, 0, cv.width, cv.height);
+    yield;
+    if (frameFits(src, t)) ctx.drawImage(t, 0, 0, cv.width, cv.height);
+    return cv;
+  }
+  const W = OUT_W, H = Math.round(W * imgH(t) / imgW(t));
+  cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
   drawFit(ctx, src, cv.width, cv.height, o.fit);
   yield;
   const iso = o.filter && o.filter.iso;
@@ -432,8 +444,35 @@ function* renderSteps(src, role, o, scale) {
 const renderPhoto = (src, role, o, scale) => runSync(renderSteps(src, role, o, scale));
 
 /* ---------- templates (default + custom) ---------- */
+/* uploaded frame at native resolution: make the connected white centre transparent
+   (flood fill from the centre) so enclosed whites inside logos stay; no resizing */
+function frameCanvas(img) {
+  const w = imgW(img), h = imgH(img);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  let id; try { id = x.getImageData(0, 0, w, h); } catch (e) { return c; }
+  const d = id.data, ci = ((h >> 1) * w + (w >> 1)) * 4;
+  const nearWhite = i => d[i] > 238 && d[i+1] > 238 && d[i+2] > 238 && Math.max(d[i],d[i+1],d[i+2]) - Math.min(d[i],d[i+1],d[i+2]) < 14;
+  if (d[ci+3] < 10 || !nearWhite(ci)) return c; /* already transparent / not a white-centre frame */
+  const seen = new Uint8Array(w * h), stack = new Int32Array(w * h); let sp = 0;
+  const seed = (h >> 1) * w + (w >> 1); seen[seed] = 1; stack[sp++] = seed;
+  while (sp) {
+    const p = stack[--sp], px = p % w, py = (p / w) | 0;
+    d[p*4+3] = 0;
+    const nb = [px>0?p-1:-1, px<w-1?p+1:-1, py>0?p-w:-1, py<h-1?p+w:-1];
+    for (const q of nb) if (q >= 0 && !seen[q] && d[q*4+3] > 10 && nearWhite(q*4)) { seen[q] = 1; stack[sp++] = q; }
+  }
+  x.putImageData(id, 0, 0); return c;
+}
+let wiamDefault = null;
 const overlaysReady = (async () => {
-  try { ov.wiam = await loadImg(window.OSN_FRAME_WIAM); const tp = $('#tpWiam'); if (tp) tp.src = window.OSN_FRAME_WIAM; } catch (e) { ov.wiam = null; }
+  try { wiamDefault = await loadImg(window.OSN_FRAME_WIAM); } catch (e) { wiamDefault = null; }
+  ov.wiam = wiamDefault;
+  try {
+    const data = localStorage.getItem(LS_KEY.wiam);
+    if (data) { ov.wiam = frameCanvas(await loadImg(data)); const tp = $('#tpWiam'); if (tp) tp.src = data; }
+    else { const tp = $('#tpWiam'); if (tp && window.OSN_FRAME_WIAM) tp.src = window.OSN_FRAME_WIAM; }
+  } catch (e) { /* keep default */ }
   for (const key of ['cover', 'minimal']) {
     try { defaults[key] = await loadImg(DEFAULT_SRC[key]); } catch (e) { defaults[key] = null; }
     let custom = null, data = null;
@@ -447,9 +486,11 @@ function setCustomOverlay(key, file) {
   const r = new FileReader();
   r.onload = async () => {
     try {
-      const img = await loadImg(r.result); ov[key] = img;
-      $(key === 'cover' ? '#tpCover' : '#tpMin').src = r.result;
-      try { localStorage.setItem(LS_KEY[key], r.result); } catch (e) { setStatus('القالب يعمل الآن، لكن حجمه كبير فلن يُحفظ للمرة القادمة.'); }
+      const img = await loadImg(r.result);
+      ov[key] = key === 'wiam' ? frameCanvas(img) : img;
+      $(key === 'cover' ? '#tpCover' : key === 'wiam' ? '#tpWiam' : '#tpMin').src = r.result;
+      try { localStorage.setItem(LS_KEY[key], r.result); } catch (e) { setStatus('الإطار يعمل الآن بجودته الأصلية، لكن حجمه كبير فلن يُحفظ للمرة القادمة.'); }
+      if (key === 'wiam') { $('#tplMode').value = 'wiam'; save(); setStatus(`تم رفع إطارك بجودته الأصلية (${imgW(img)}×${imgH(img)}). يُطبَّق على الصور القريبة من هذا الحجم فقط، بلا قصّ.`); }
       changed();
     } catch (e) { setStatus('تعذّر قراءة صورة القالب.'); }
   };
@@ -457,8 +498,8 @@ function setCustomOverlay(key, file) {
 }
 function resetOverlay(key) {
   try { localStorage.removeItem(LS_KEY[key]); } catch (e) { /* ignore */ }
-  ov[key] = defaults[key];
-  $(key === 'cover' ? '#tpCover' : '#tpMin').src = DEFAULT_SRC[key];
+  if (key === 'wiam') { ov.wiam = wiamDefault; $('#tpWiam').src = window.OSN_FRAME_WIAM || ''; }
+  else { ov[key] = defaults[key]; $(key === 'cover' ? '#tpCover' : '#tpMin').src = DEFAULT_SRC[key]; }
   changed();
 }
 
@@ -488,7 +529,7 @@ async function refresh() {
   if (state.compare) cap = 'قبل الفلتر (الصورة الأصلية داخل القالب)';
   else if (state.hover) cap = 'معاينة الفلتر: ' + PRESETS[state.hover].name;
   else if (!it) cap = 'معاينة تجريبية';
-  else if (role === 'wiam') cap = 'إطار الوئام الجديد (4:3) على كل الصور';
+  else if (role === 'wiam') cap = frameFits(src, ov.wiam) ? 'إطارك على هذه الصورة: حجمها الأصلي، بلا قصّ وبلا تصغير' : 'هذه الصورة ليست قريبة من حجم الإطار، فلن يُطبَّق عليها';
   else if (role === 'cover') cap = state.coverManual ? 'الغلاف (اخترتَه أنت): يحمل TRAINING الكبير' : 'الغلاف (اختيار تلقائي: الأوضح والأفضل إضاءة): يحمل TRAINING الكبير';
   else cap = 'القالب المينيماليست';
   if (isDirty() && !state.compare && !state.hover) cap += ' · معاينة على هذه الصورة فقط';
@@ -698,10 +739,12 @@ async function buildPrepared(v0) {
     await overlaysReady;
     if (tplMode() === 'wiam' ? !ov.wiam : (!ov.cover || !ov.minimal)) throw new Error('ملفات القالب غير محمّلة');
     const o = getOpts(true), q = +$('#quality').value / 100, order = orderedIdx(), files = [];
+    let skipped = 0;
     for (let k = 0; k < order.length; k++) {
       if (v0 !== ver) return null;
       const i = order[k], role = tplMode() === 'wiam' ? 'wiam' : i === state.cover ? 'cover' : 'minimal';
       const bmp = await loadBitmap(state.items[i].file);
+      if (role === 'wiam' && !frameFits(bmp, ov.wiam)) { skipped++; if (bmp.close) bmp.close(); continue; }
       let oi = o;
       if (o.filter.iso && o.filter.iso.on) {
         const wk = await ensureWork(state.items[i]);
@@ -711,17 +754,19 @@ async function buildPrepared(v0) {
       const cv = await runAsync(renderSteps(bmp, role, oi, 1), () => v0 !== ver);
       if (bmp.close) bmp.close();
       if (!cv || v0 !== ver) return null;
-      const blob = await toBlob(cv, q);
+      const blob = role === 'wiam'
+        ? await new Promise(r => cv.toBlob(r, 'image/png'))
+        : await toBlob(cv, q);
       if (v0 !== ver) return null;
-      const name = `OSN_${pad(k + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.jpg`;
-      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف' : role === 'wiam' ? `إطار الوئام ${k + 1}` : `صورة ${k + 1}`, file: new File([blob], name, { type: 'image/jpeg' }) };
+      const name = `OSN_${pad(files.length + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.${role === 'wiam' ? 'png' : 'jpg'}`;
+      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف' : role === 'wiam' ? `إطار الوئام ${files.length + 1} (${cv.width}×${cv.height})` : `صورة ${k + 1}`, file: new File([blob], name, { type: role === 'wiam' ? 'image/png' : 'image/jpeg' }) };
       files.push(f); addCard(f);
       $('#barFill').style.width = ((k + 1) / order.length * 100) + '%';
       state.prog = `${k + 1}/${order.length}`; setStatus(`جاري التجهيز ${state.prog}`); updateShareBtn();
       await sleep(0);
     }
     prepared = { v: v0, files, batches: null, batch: 0, size: null };
-    setStatus('✓ كل الصور جاهزة، اضغط مشاركة.');
+    setStatus(files.length ? `✓ ${files.length} صورة جاهزة بالحجم الأصلي، اضغط مشاركة.` + (skipped ? ` تُركت ${skipped} صورة لأن حجمها ليس قريبًا من حجم الإطار.` : '') : 'لا توجد صورة قريبة من حجم الإطار. اختر صورًا بنفس الحجم تقريبًا.');
     return prepared;
   } finally { state.prepCount--; state.prog = ''; updateShareBtn(); }
 }
@@ -753,7 +798,7 @@ function makeBatches(files, size) {
   const out = []; for (let s0 = 0; s0 < files.length; s0 += n) out.push(files.slice(s0, s0 + n));
   return out;
 }
-const isDirty = () => state.items.length > 1 && !sameSnap(draftSnap(), state.applied);
+const isDirty = () => tplMode() !== 'wiam' && state.items.length > 1 && !sameSnap(draftSnap(), state.applied);
 /* one big button: "apply to all" while the preview filter is not applied yet, otherwise "share all";
    it stays disabled while photos are still being prepared, so a tap always finds them ready */
 function updateShareBtn() {
@@ -762,7 +807,7 @@ function updateShareBtn() {
   let t, dis = false;
   if (!n) t = 'مشاركة الكل';
   else if (dirty) t = `✔ طبّق «${PRESETS[state.preset].name}» على الكل (${n})`;
-  else if (ok) t = prepared.batches && prepared.batches.length > 1 ? `مشاركة الدفعة ${prepared.batch + 1} من ${prepared.batches.length} ✓` : `مشاركة الكل (${n}) ✓`;
+  else if (ok) t = prepared.batches && prepared.batches.length > 1 ? `مشاركة الدفعة ${prepared.batch + 1} من ${prepared.batches.length} ✓` : `مشاركة الكل (${prepared.files.length}) ✓`;
   else if (working) { t = `⏳ جاري تجهيز الصور… ${state.prog}`; dis = true; }
   else t = `مشاركة الكل (${n})`;
   b.textContent = t; b.disabled = dis || state.busy;
@@ -885,7 +930,7 @@ function initInstall() {
 /* ---------- self-check: tells you which GitHub file is missing or old ---------- */
 const REQUIRED_IDS = ['files', 'drop', 'clear', 'count', 'strip', 'holder', 'cap', 'empty', 'presets', 'cats', 'cmp', 'setCover', 'autoCover',
   'shareAll', 'export', 'status', 'barFill', 'rgrid', 'results', 'resClear', 'saveAll', 'installBtn', 'iosHint', 'fit', 'quality', 'intensity', 'bri', 'con',
-  'sat', 'warm', 'grain', 'sharp', 'vig', 'batch', 'isoOn', 'isoStyle', 'openViewer', 'dockView', 'viewer', 'vImg', 'vOrig', 'vThumbs', 'rcount', 'isoBlur', 'isoPop', 'isoDim', 'isoPanel', 'isoBtn', 'tpCover', 'tpMin', 'coverFile', 'minFile', 'coverClear', 'minClear', 'tplMode', 'tpWiam'];
+  'sat', 'warm', 'grain', 'sharp', 'vig', 'batch', 'isoOn', 'isoStyle', 'openViewer', 'dockView', 'viewer', 'vImg', 'vOrig', 'vThumbs', 'rcount', 'isoBlur', 'isoPop', 'isoDim', 'isoPanel', 'isoBtn', 'tpCover', 'tpMin', 'coverFile', 'minFile', 'coverClear', 'minClear', 'tplMode', 'tpWiam', 'wiamFile', 'wiamClear'];
 async function checkFiles() {
   if (!/^https?:$/.test(location.protocol) || navigator.onLine === false) return;
   const missingOf = async list => {
@@ -936,9 +981,10 @@ function init() {
   }));
 
   const pick = (inp, key) => $(inp).addEventListener('change', e => { const f = e.target.files[0]; if (f) setCustomOverlay(key, f); });
-  pick('#coverFile', 'cover'); pick('#minFile', 'minimal');
+  pick('#coverFile', 'cover'); pick('#minFile', 'minimal'); pick('#wiamFile', 'wiam');
   $('#coverClear').addEventListener('click', () => { $('#coverFile').value = ''; resetOverlay('cover'); });
   $('#minClear').addEventListener('click', () => { $('#minFile').value = ''; resetOverlay('minimal'); });
+  $('#wiamClear').addEventListener('click', () => { $('#wiamFile').value = ''; resetOverlay('wiam'); });
 
   $('#setCover').addEventListener('click', () => { state.cover = state.cur; state.coverManual = true; renderStrip(); changed(); });
   $('#autoCover').addEventListener('click', () => { state.coverManual = false; pickCover(); });
