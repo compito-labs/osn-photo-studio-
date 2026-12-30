@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -171,18 +171,31 @@ const getOpts = final => ({ fit: $('#fit').value, filter: final && state.applied
 const tplMode = () => { const el = $('#tplMode'); return el ? el.value : 'classic'; };
 const orderedIdx = () => {
   const n = state.items.length; if (!n) return [];
-  if (tplMode() !== 'classic') return state.items.map((_, i) => i);
+  if (tplMode() !== 'classic' && tplMode() !== 'auto') return state.items.map((_, i) => i);
   const c = Math.min(state.cover, n - 1);
   return [c, ...state.items.map((_, i) => i).filter(i => i !== c)];
 };
-/* which template a photo gets: classic = cover for one + minimal for the rest;
-   cover / minimal / wiam modes use that one template alone on every photo */
-const roleFor = i => {
+/* which template a photo gets:
+   auto (default on upload) = tall/portrait photo -> tall frame (cover for the chosen
+   cover photo, minimal for the other tall ones), short/wide photo -> short wiam frame.
+   Every photo is edited, none is skipped. classic = cover + minimal as before;
+   cover / minimal / wiam modes use that one template alone on every photo. */
+const aspectOf = (i, src) => {
+  if (src) return imgW(src) / imgH(src);
+  const it = state.items[i];
+  if (!it) return 0.75;
+  if (it.w && it.h) return it.w / it.h;
+  if (it.work) return it.work.width / it.work.height;
+  return null;
+};
+const isTall = (i, src) => { const a = aspectOf(i, src); return a === null || a < 1; };
+const roleFor = (i, src) => {
   const m = tplMode();
   if (m === 'cover' || m === 'minimal' || m === 'wiam') return m;
+  if (m === 'auto' && !isTall(i, src)) return 'wiam';
   return i === state.cover ? 'cover' : 'minimal';
 };
-const tplReady = () => { const m = tplMode(); return m === 'classic' ? !!(ov.cover && ov.minimal) : !!ov[m]; };
+const tplReady = () => { const m = tplMode(); return m === 'classic' ? !!(ov.cover && ov.minimal) : m === 'auto' ? !!(ov.cover && ov.minimal && ov.wiam) : !!ov[m]; };
 
 /* ---------- image loading ---------- */
 const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('load ' + src.slice(0, 40))); i.src = src; });
@@ -194,6 +207,7 @@ async function loadBitmap(file) {
 async function ensureWork(it) {
   if (it.work) return it.work;
   const bmp = await loadBitmap(it.file);
+  it.w = bmp.width; it.h = bmp.height;
   const s = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
@@ -216,7 +230,8 @@ function placeholder() {
 /* ---------- picking the cover photo (sharpness, exposure, contrast, colour, framing) ---------- */
 async function scorePhoto(it) {
   const bmp = await loadBitmap(it.file);
-  const iw = bmp.width, ih = bmp.height, s = 160 / Math.max(iw, ih);
+  const iw = bmp.width, ih = bmp.height; it.w = iw; it.h = ih;
+  const s = 160 / Math.max(iw, ih);
   const w = Math.max(8, Math.round(iw * s)), h = Math.max(8, Math.round(ih * s));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, w, h);
@@ -248,7 +263,8 @@ async function scorePhoto(it) {
 }
 function pickCover() {
   let best = -1, bi = state.cover;
-  state.items.forEach((it, i) => { if (it.score != null && it.score > best) { best = it.score; bi = i; } });
+  const anyTall = state.items.some((it, i) => isTall(i));
+  state.items.forEach((it, i) => { if (anyTall && !isTall(i)) return; if (it.score != null && it.score > best) { best = it.score; bi = i; } });
   if (best < 0) return;
   state.cover = bi; renderStrip(); changed();
 }
@@ -449,7 +465,7 @@ function* renderSteps(src, role, o, scale) {
     const isoW = o.filter && o.filter.iso;
     if (isoW && isoW.on && isoW.mask) { applyIsolation(ctx, cv, isoW, 'cover'); yield; }
     yield* gradeSteps(ctx, cv.width, cv.height, o.filter);
-    if (frameFits(src, t)) ctx.drawImage(t, 0, 0, cv.width, cv.height);
+    if (tplMode() === 'auto' || frameFits(src, t)) ctx.drawImage(t, 0, 0, cv.width, cv.height);
     return cv;
   }
   const W = OUT_W, H = Math.round(W * imgH(t) / imgW(t));
@@ -543,7 +559,7 @@ async function refresh() {
   const src = it ? await ensureWork(it) : placeholder();
   if (my !== token) return;
   if (!tplReady()) { banner('⚠️ تعذّر تحميل القالب المختار. ارفع صورته من خانته الخاصة أو اختر قالبًا آخر.', 'error'); return; }
-  const role = !it && tplMode() === 'classic' ? 'cover' : roleFor(state.cur);
+  const role = !it ? 'cover' : roleFor(state.cur, src);
   const opts = getOpts();
   const iso = opts.filter && opts.filter.iso;
   if (it && iso && iso.on && !state.compare) {
@@ -557,15 +573,16 @@ async function refresh() {
   if (state.compare) cap = 'قبل الفلتر (الصورة الأصلية داخل القالب)';
   else if (state.hover) cap = 'معاينة الفلتر: ' + PRESETS[state.hover].name;
   else if (!it) cap = 'معاينة تجريبية';
+  else if (role === 'wiam' && tplMode() === 'auto') cap = 'صورة قصيرة/عريضة: طُبّق عليها الإطار القصير تلقائيًا + الفلتر، بحجمها الأصلي وبلا قصّ';
   else if (role === 'wiam') cap = frameFits(src, ov.wiam) ? 'إطارك على هذه الصورة: حجمها الأصلي، بلا قصّ وبلا تصغير' : 'هذه الصورة ليست قريبة من حجم الإطار، فلن يُطبَّق عليها';
   else if (role === 'cover' && tplMode() === 'cover') cap = 'الغلاف المخصص وحده على كل الصور';
   else if (role === 'minimal' && tplMode() === 'minimal') cap = 'المينيماليست الكبير وحده على كل الصور';
   else if (role === 'cover') cap = state.coverManual ? 'الغلاف (اخترتَه أنت): يحمل TRAINING الكبير' : 'الغلاف (اختيار تلقائي: الأوضح والأفضل إضاءة): يحمل TRAINING الكبير';
-  else cap = 'القالب المينيماليست';
+  else cap = tplMode() === 'auto' ? 'صورة طويلة: طُبّق عليها الإطار الطويل تلقائيًا + الفلتر' : 'القالب المينيماليست';
   if (isDirty() && !state.compare && !state.hover) cap += ' · معاينة على هذه الصورة فقط';
   $('#cap').textContent = cap;
   $('#empty').style.display = it ? 'none' : '';
-  $('#setCover').hidden = tplMode() !== 'classic' || !(it && state.cur !== state.cover);
+  $('#setCover').hidden = (tplMode() !== 'classic' && tplMode() !== 'auto') || !(it && state.cur !== state.cover && isTall(state.cur, src));
   $('#autoCover').hidden = !(it && state.coverManual && state.items.length > 1);
   $('#cmp').hidden = !it;
 }
@@ -622,7 +639,8 @@ function renderStrip() {
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.title = 'حذف';
     x.addEventListener('click', e => { e.stopPropagation(); removeItem(i); });
     d.append(img, x);
-    if (i === state.cover) { const bg = document.createElement('div'); bg.className = 'bg'; bg.textContent = '⭐ غلاف'; d.append(bg); }
+    if (tplMode() === 'auto' && it.w && it.h) { const bg = document.createElement('div'); bg.className = 'bg'; bg.textContent = i === state.cover && isTall(i) ? '⭐ غلاف طويل' : isTall(i) ? 'إطار طويل' : 'إطار قصير'; d.append(bg); }
+    else if (i === state.cover) { const bg = document.createElement('div'); bg.className = 'bg'; bg.textContent = '⭐ غلاف'; d.append(bg); }
     d.addEventListener('click', () => select(i));
     strip.append(d);
   });
@@ -649,7 +667,11 @@ function addFiles(list) {
   const fresh = files.map(f => ({ file: f, url: URL.createObjectURL(f), work: null, score: null }));
   if (!state.items.length) { state.cover = 0; state.coverManual = false; }
   state.items.push(...fresh);
+  /* on upload everything is edited right away: matching frame per photo size
+     (auto mode) and the current filter applied to all of them */
+  state.applied = draftSnap();
   select(state.cur >= 0 ? state.cur : 0); changed();
+  setStatus(tplMode() === 'auto' ? 'جاري تطبيق الإطار المناسب على كل صورة (الطويلة للإطار الطويل والقصيرة للإطار القصير) مع الفلتر على الكل…' : 'جاري تجهيز كل الصور مع الفلتر…');
   scoreNew(fresh);
 }
 function clearAll() {
@@ -757,8 +779,11 @@ function applyDraft() {
   updateShareBtn(); schedule();
 }
 function onDraftChange() {
+  /* the filter applies to every photo, not only the preview: final results are
+     rebuilt automatically (debounced by schedulePrep) with frame + filter on all */
+  state.applied = draftSnap();
   schedule();
-  if (state.items.length < 2) { state.applied = draftSnap(); if (state.items.length) changed(); }
+  if (state.items.length) changed();
   updateShareBtn();
 }
 async function buildPrepared(v0) {
@@ -772,9 +797,11 @@ async function buildPrepared(v0) {
     let skipped = 0;
     for (let k = 0; k < order.length; k++) {
       if (v0 !== ver) return null;
-      const i = order[k], role = roleFor(i);
+      const i = order[k];
       const bmp = await loadBitmap(state.items[i].file);
-      if (role === 'wiam' && !frameFits(bmp, ov.wiam)) { skipped++; if (bmp.close) bmp.close(); continue; }
+      state.items[i].w = bmp.width; state.items[i].h = bmp.height;
+      const role = roleFor(i, bmp);
+      if (role === 'wiam' && tplMode() !== 'auto' && !frameFits(bmp, ov.wiam)) { skipped++; if (bmp.close) bmp.close(); continue; }
       let oi = o;
       if (o.filter.iso && o.filter.iso.on) {
         const wk = await ensureWork(state.items[i]);
@@ -789,14 +816,15 @@ async function buildPrepared(v0) {
         : await toBlob(cv, q);
       if (v0 !== ver) return null;
       const name = `OSN_${pad(files.length + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.${role === 'wiam' ? 'png' : 'jpg'}`;
-      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف' : role === 'wiam' ? `إطار الوئام ${files.length + 1} (${cv.width}×${cv.height})` : `صورة ${k + 1}`, file: new File([blob], name, { type: role === 'wiam' ? 'image/png' : 'image/jpeg' }) };
+      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف (إطار طويل)' : role === 'wiam' ? `إطار قصير ${files.length + 1} (${cv.width}×${cv.height})` : tplMode() === 'auto' ? `إطار طويل ${files.length + 1}` : `صورة ${k + 1}`, file: new File([blob], name, { type: role === 'wiam' ? 'image/png' : 'image/jpeg' }) };
       files.push(f); addCard(f);
       $('#barFill').style.width = ((k + 1) / order.length * 100) + '%';
       state.prog = `${k + 1}/${order.length}`; setStatus(`جاري التجهيز ${state.prog}`); updateShareBtn();
       await sleep(0);
     }
     prepared = { v: v0, files, batches: null, batch: 0, size: null };
-    setStatus(files.length ? `✓ ${files.length} صورة جاهزة بالحجم الأصلي، اضغط مشاركة.` + (skipped ? ` تُركت ${skipped} صورة لأن حجمها ليس قريبًا من حجم الإطار.` : '') : 'لا توجد صورة قريبة من حجم الإطار. اختر صورًا بنفس الحجم تقريبًا.');
+    renderStrip();
+    setStatus(files.length ? `✓ كل الصور معدّلة (${files.length}): الإطار المناسب + الفلتر على الكل، اضغط مشاركة.` + (skipped ? ` تُركت ${skipped} صورة لأن حجمها ليس قريبًا من حجم الإطار.` : '') : 'لا توجد صورة قريبة من حجم الإطار. اختر صورًا بنفس الحجم تقريبًا.');
     return prepared;
   } finally { state.prepCount--; state.prog = ''; updateShareBtn(); }
 }
@@ -981,7 +1009,9 @@ function init() {
   const lost = REQUIRED_IDS.filter(id => !document.getElementById(id));
   if (lost.length) { banner('⚠️ ملف index.html في GitHub قديم أو غير مكتمل. ارفع index.html الجديد من ملف ZIP ثم أعد فتح الصفحة.', 'error'); return; }
   const v = $('#ver'); if (v) v.textContent = 'الإصدار ' + APP_VERSION;
-  restore(); syncOutputs(); state.applied = draftSnap();
+  restore();
+  try { if (!localStorage.getItem('osn-auto-frame-v14')) { $('#tplMode').value = 'auto'; localStorage.setItem('osn-auto-frame-v14', '1'); } } catch (e) { $('#tplMode').value = 'auto'; }
+  syncOutputs(); state.applied = draftSnap(); save();
   $('#files').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
   const drop = $('#drop');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));

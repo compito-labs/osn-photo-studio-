@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#07090d">
-<meta name="osn-version" content="13">
+<meta name="osn-version" content="14">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 <script>
 window.osnBanner=function(msg,level){
   var make=function(){
@@ -57,13 +57,14 @@ window.osnBanner=function(msg,level){
       </div>
       <label class="fld"><span>القالب المستعمل</span>
         <select id="tplMode">
-          <option value="classic" selected>الغلاف لصورة واحدة + المينيماليست للبقية</option>
+          <option value="auto" selected>تلقائي عند الرفع: الطويلة للإطار الطويل والقصيرة للإطار القصير — الكل معدّل مع الفلتر</option>
+          <option value="classic">الغلاف لصورة واحدة + المينيماليست للبقية</option>
           <option value="cover">الغلاف المخصص وحده — على كل الصور</option>
           <option value="minimal">المينيماليست الكبير وحده — على كل الصور</option>
           <option value="wiam">الإطار الصغير (الوئام) وحده — على كل الصور (4:3)</option>
         </select>
       </label>
-      <p class="hint">كل قالب مستقل تمامًا: رفع واحد لا يغيّر الآخرين ولا يبدّل القالب المستعمل. ارفع إطار الوئام بنفسك بجودته الأصلية. يُطبَّق فقط على الصور القريبة من حجم/نسبة الإطار (تقريبًا، ليس بالضبط)، بلا قصّ وبلا تصغير: النتيجة PNG بالحجم الأصلي للصورة، والفلتر المختار يُطبَّق على الصورة تحت الإطار.</p>
+      <p class="hint">الوضع التلقائي: عند رفع الصور يُطبَّق مباشرة الإطار المناسب لحجم كل صورة — الصور الطويلة تأخذ الإطار الطويل، والصور القصيرة/العريضة تأخذ الإطار القصير — وكل الصور تكون معدّلة في الأخير مع الفلتر، بلا ترك أي صورة. كل قالب مستقل تمامًا: رفع واحد لا يغيّر الآخرين. ارفع إطار الوئام بنفسك بجودته الأصلية، بلا قصّ وبلا تصغير للصور القصيرة: النتيجة PNG بالحجم الأصلي، والفلتر يُطبَّق على الصورة تحت الإطار.</p>
       <div class="fld">
         <span>1) الغلاف المخصص وحده (PNG بوسط شفاف)</span>
         <div class="row">
@@ -120,7 +121,7 @@ window.osnBanner=function(msg,level){
         <small>عدة صور دفعة واحدة، أو اسحبها وأفلتها هنا</small>
       </label>
       <div class="row"><span id="count">0 صورة</span><button class="link" id="clear" type="button">مسح الكل</button></div>
-      <p class="hint">يختار التطبيق تلقائيًا أفضل صورة (الأوضح والأفضل إضاءة) لتأخذ غلاف TRAINING الكبير، وكل الباقي يأخذ القالب المينيماليست. لكل صورة تصميم واحد فقط.</p>
+      <p class="hint">عند الرفع تُعدَّل كل الصور مباشرة: الطويلة بالإطار الطويل (أفضلها تأخذ غلاف TRAINING الكبير) والقصيرة/العريضة بالإطار القصير، مع الفلتر المختار على الكل. لكل صورة تصميم واحد فقط.</p>
     </section>
 
     <div class="strip" id="strip"></div>
@@ -147,7 +148,7 @@ window.osnBanner=function(msg,level){
       </div>
       <div class="cats" id="cats"></div>
       <div class="presets" id="presets"></div>
-      <p class="hint">كل فلتر يظهر مباشرة على صورتك قبل اختياره. عند اختيار فلتر يُطبَّق على الصورة المعروضة فقط لتكون المعاينة سريعة، ثم اضغط الزر الأزرق في الأسفل «طبّق على الكل» لتطبيقه على كل الصور.</p>
+      <p class="hint">كل فلتر يظهر مباشرة على صورتك، ويُطبَّق تلقائيًا على كل الصور مع إطارها المناسب، فتكون كل الصور معدّلة في الأخير دون زر إضافي.</p>
       <details class="adv">
         <summary>ضبط يدوي</summary>
         <label class="rng"><span>الشدة</span><input type="range" id="intensity" min="0" max="100" value="100"><output></output></label>
@@ -204,11 +205,11 @@ window.osnBanner=function(msg,level){
 </div>
 
 <script src="jszip.min.js"></script>
-<script src="frame-data.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="frame-data.js?v=14"></script>
+<script src="app.js?v=14"></script>
 <script>
 (function(){
-  if(window.OSN_VERSION==='13')return;
+  if(window.OSN_VERSION==='14')return;
   var show=function(){window.osnBanner&&window.osnBanner('\u26a0\ufe0f ملف app.js في GitHub قديم أو غير مرفوع. ارفع app.js الجديد من ملف ZIP ثم أعد فتح الصفحة.','error');};
   var tried=false;try{tried=sessionStorage.getItem('osn-heal')==='1';}catch(e){}
   if(tried||!('serviceWorker' in navigator)||!window.caches){show();return;}
