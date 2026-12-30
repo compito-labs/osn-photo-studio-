@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -422,6 +422,7 @@ function applyIsolation(ctx, cv, iso, fit) {
   sc.drawImage(sharp, 0, 0); sc.filter = 'none';
   sc.globalCompositeOperation = 'destination-in'; if (CAN_FILTER) sc.filter = `blur(${(w * 0.003).toFixed(1)}px)`; sc.drawImage(m, 0, 0); sc.filter = 'none';
   ctx.drawImage(s, 0, 0); ctx.restore();
+  [sharp, m, s].forEach(c => { c.width = c.height = 0; }); if (bg !== sharp) bg.width = bg.height = 0;
 }
 /* person mask: MediaPipe selfie-multiclass (lazy, from CDN) -> alpha canvas; fallback = soft centre ellipse */
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -441,7 +442,8 @@ function loadSegmenter() {
 }
 async function mediapipeMask(cv) {
   const seg = await Promise.race([loadSegmenter(), new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 30000))]);
-  const res = seg.segment(cv), bgm = res.confidenceMasks[0];
+  const res = seg.segment(cv), bgm = res.confidenceMasks && res.confidenceMasks[0];
+  if (!bgm) { if (res.close) res.close(); throw new Error('no mask'); }
   const w = bgm.width, h = bgm.height, f = bgm.getAsFloat32Array();
   const m = document.createElement('canvas'); m.width = w; m.height = h;
   const x = m.getContext('2d'), id = x.createImageData(w, h);
@@ -481,6 +483,7 @@ function* renderSteps(src, role, o, scale) {
        the photo first, then the frame goes on top (frame itself unfiltered).
        Frame only on photos whose aspect is approximately the frame's. */
     cv.width = Math.max(1, Math.round(imgW(src) * scale)); cv.height = Math.max(1, Math.round(imgH(src) * scale));
+    ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height);
     ctx.drawImage(src, 0, 0, cv.width, cv.height);
     yield;
     const isoW = o.filter && o.filter.iso;
@@ -502,6 +505,7 @@ function* renderSteps(src, role, o, scale) {
     W = Math.round(W / 2) * 2; H = Math.round(H / 2) * 2;
   }
   cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
+  ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height);
   drawFit(ctx, src, cv.width, cv.height, o.fit);
   yield;
   const iso = o.filter && o.filter.iso;
@@ -551,7 +555,8 @@ const overlaysReady = (async () => {
   }
 })();
 
-function setCustomOverlay(key, file) {
+async function setCustomOverlay(key, file) {
+  await overlaysReady;
   if (!TPL[key] || !file) return;
   const r = new FileReader();
   r.onload = async () => {
@@ -570,7 +575,8 @@ function setCustomOverlay(key, file) {
   };
   r.readAsDataURL(file);
 }
-function resetOverlay(key) {
+async function resetOverlay(key) {
+  await overlaysReady;
   if (!TPL[key]) return;
   try { localStorage.removeItem(LS_KEY[key]); localStorage.removeItem(LS_OLD[key]); } catch (e) { /* ignore */ }
   if (key === 'wiam') { ov.wiam = wiamDefault; $(TPL.wiam.thumb).src = window.OSN_FRAME_WIAM || ''; }
@@ -586,6 +592,7 @@ function changed() { if (state.items.length < 2) state.applied = draftSnap(); ve
 
 async function refresh() {
   const my = ++token;
+  try {
   await overlaysReady;
   const it = state.items[state.cur];
   const src = it ? await ensureWork(it) : placeholder();
@@ -617,6 +624,7 @@ async function refresh() {
   $('#setCover').hidden = (tplMode() !== 'classic' && tplMode() !== 'auto') || !(it && state.cur !== state.cover && isTall(state.cur, src));
   $('#autoCover').hidden = !(it && state.coverManual && state.items.length > 1);
   $('#cmp').hidden = !it;
+  } catch (e) { if (my === token) setStatus('تعذّر عرض هذه الصورة. جرّب صورة أخرى.'); }
 }
 
 /* ---------- filters UI: categories + live thumbnails ---------- */
@@ -680,10 +688,13 @@ function renderStrip() {
   $('#drop').classList.toggle('compact', state.items.length > 0);
   $('.pics').classList.toggle('has', state.items.length > 0);
 }
+let selectToken = 0;
 async function select(i) {
+  const my = ++selectToken;
   state.cur = i;
   state.items.forEach((it, k) => { if (k !== i) it.work = null; });
-  if (state.items[i]) await ensureWork(state.items[i]);
+  try { if (state.items[i]) await ensureWork(state.items[i]); } catch (e) { if (my === selectToken) setStatus('تعذّر تحميل هذه الصورة.'); }
+  if (my !== selectToken) return;
   renderStrip(); renderPresetThumbs(); schedule();
 }
 function removeItem(i) {
@@ -694,7 +705,7 @@ function removeItem(i) {
   select(state.items.length ? Math.min(i, state.items.length - 1) : -1); changed();
 }
 function addFiles(list) {
-  const files = [...list].filter(f => f.type.startsWith('image/'));
+  const files = [...list].filter(f => f.type.startsWith('image/') && !/heic|heif/i.test(f.type) && !/\.(heic|heif)$/i.test(f.name));
   if (!files.length) { setStatus('لم يتم العثور على صور صالحة (صيغة HEIC غير مدعومة في بعض المتصفحات).'); return; }
   const fresh = files.map(f => ({ file: f, url: URL.createObjectURL(f), work: null, score: null }));
   if (!state.items.length) { state.cover = 0; state.coverManual = false; }
@@ -777,7 +788,9 @@ function wireViewer() {
 /* ---------- build final images in the background (cover first, then the rest) ---------- */
 const resultFiles = [];
 function clearResults() {
-  closeViewer(); resultFiles.length = 0; $('#rcount').textContent = ''; $('#dockView').hidden = true;
+  closeViewer();
+  if (origUrl) { URL.revokeObjectURL(origUrl); origUrl = null; origFor = -1; }
+  $('#vThumbs').replaceChildren(); resultFiles.length = 0; $('#rcount').textContent = ''; $('#dockView').hidden = true;
   if (prepared) prepared.files.forEach(f => { URL.revokeObjectURL(f.url); if (f.thumb) URL.revokeObjectURL(f.thumb); });
   prepared = null; $('#rgrid').replaceChildren(); $('#results').hidden = true; $('#barFill').style.width = '0'; updateShareBtn();
 }
@@ -827,8 +840,9 @@ async function buildPrepared(v0) {
     if (!tplReady()) throw new Error('ملف القالب المختار غير محمّل');
     const o = getOpts(true), q = +$('#quality').value / 100, order = orderedIdx(), files = [];
     let skipped = 0, failed = 0;
+    const abortCleanup = () => { files.forEach(f => { URL.revokeObjectURL(f.url); if (f.thumb) URL.revokeObjectURL(f.thumb); }); if (resultFiles.length && resultFiles[0] === files[0]) { resultFiles.length = 0; $('#rgrid').replaceChildren(); $('#rcount').textContent = ''; $('#dockView').hidden = true; } };
     for (let k = 0; k < order.length; k++) {
-      if (v0 !== ver) return null;
+      if (v0 !== ver) { abortCleanup(); return null; }
       const i = order[k];
       let bmp;
       try { bmp = await loadBitmap(state.items[i].file); }
@@ -840,19 +854,19 @@ async function buildPrepared(v0) {
       if (o.filter.iso && o.filter.iso.on) {
         const wk = await ensureWork(state.items[i]);
         oi = { ...o, filter: { ...o.filter, iso: { ...o.filter.iso, mask: await ensureMask(state.items[i], wk) } } };
-        if (v0 !== ver) { if (bmp.close) bmp.close(); return null; }
+        if (v0 !== ver) { if (bmp.close) bmp.close(); abortCleanup(); return null; }
       }
       const cv = await runAsync(renderSteps(bmp, role, oi, 1), () => v0 !== ver);
       if (bmp.close) bmp.close();
-      if (!cv || v0 !== ver) return null;
+      if (!cv || v0 !== ver) { abortCleanup(); return null; }
       /* JPEG at the chosen quality (98 by default) for every role: PNG at full
          original size made 50+ photo shares huge and Facebook recompressed anyway */
-      const blob = await toBlob(cv, Math.max(q, 0.98));
+      const blob = await toBlob(cv, q);
       const th = blob ? await thumbUrl(cv, 360).catch(() => null) : null;
       const outW = cv.width, outH = cv.height; cv.width = cv.height = 0;
       if (i !== state.cur) { state.items[i].work = null; state.items[i].mask = null; }
       if (!blob) { failed++; continue; }
-      if (v0 !== ver) { if (th) URL.revokeObjectURL(th); return null; }
+      if (v0 !== ver) { if (th) URL.revokeObjectURL(th); abortCleanup(); return null; }
       const name = `OSN_${pad(files.length + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.jpg`;
       const f = { srcIdx: i, name, blob, thumb: th, url: URL.createObjectURL(blob), label: (role === 'cover' ? '⭐ الغلاف (إطار طويل)' : role === 'wiam' ? `إطار قصير ${files.length + 1}` : tplMode() === 'auto' ? `إطار طويل ${files.length + 1}` : `صورة ${k + 1}`) + ` (${outW}×${outH})`, file: new File([blob], name, { type: 'image/jpeg' }) };
       files.push(f); addCard(f);
@@ -866,8 +880,9 @@ async function buildPrepared(v0) {
     return prepared;
   } finally { state.prepCount--; state.prog = ''; updateShareBtn(); }
 }
-function ensurePrepared() {
-  if (prepared && prepared.v === ver) return Promise.resolve(prepared);
+async function ensurePrepared() {
+  while (prepPromise && prepVer !== ver) { try { await prepPromise; } catch (e) {} }
+  if (prepared && prepared.v === ver) return prepared;
   if (prepPromise && prepVer === ver) return prepPromise;
   prepVer = ver;
   const pr = buildPrepared(ver).finally(() => { if (prepPromise === pr) prepPromise = null; });
@@ -936,8 +951,9 @@ function shareFailed(e, p, direct) {
   setStatus('تعذّرت المشاركة. اضغط الزر لمحاولة جديدة بعدد أقل من الصور.');
 }
 async function doShare(p, direct) {
+  if (!p.files.length) { setStatus('لا توجد صور جاهزة للمشاركة.'); updateShareBtn(); return; }
   if (!p.batches) {
-    p.batches = makeBatches(p.files, p.size || Math.min(+$('#batch').value || SHARE_BATCH, p.files.length));
+    p.batches = makeBatches(p.files, p.size || Math.min(+$('#batch').value || SHARE_BATCH, 52, p.files.length));
     if (p.batches) p.size = p.batches[0].length;
   }
   if (p.batches && p.batches.length > 1 && p.batch === 0 && !p.noted) {
@@ -969,6 +985,7 @@ async function exportZip() {
     setStatus('جاري تجهيز الصور…');
     const p = await getPrepared();
     if (!p) { setStatus('تغيّرت الإعدادات أثناء التجهيز. اضغط الزر مرة أخرى.'); return; }
+    if (!p.files.length) { setStatus('لا توجد صور جاهزة للحفظ.'); return; }
     if (typeof JSZip === 'undefined') { for (const f of p.files) { download(f.blob, f.name); await sleep(400); } }
     else {
       let part = 1;
@@ -994,7 +1011,7 @@ function restore() {
   try {
     const d = JSON.parse(localStorage.getItem('osn-studio-v2') || 'null');
     if (!d) return;
-    SAVE.forEach(id => { if (id in d) $('#' + id).value = d[id]; });
+    SAVE.forEach(id => { if (id in d) { const el = $('#' + id); el.value = d[id]; if (el.value === '' && el.tagName === 'SELECT') el.selectedIndex = 0; } });
     if (d.preset && PRESETS[d.preset]) state.preset = d.preset;
   } catch (e) { /* ignore */ }
 }
