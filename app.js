@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 window.OSN_VERSION = APP_VERSION;
 const banner = (msg, level) => {
   if (window.osnBanner) { window.osnBanner(msg, level); return; }
@@ -39,7 +39,7 @@ const toBlob = (cv, q) => new Promise(r => cv.toBlob(r, 'image/jpeg', q));
 
 const OUT_W = 1080;
 const PREVIEW_SCALE = 0.45;
-const ZIP_PART = 40;
+const ZIP_PART = 60;
 const SHARE_BATCH = 10;
 const PREP_DELAY = 1200;
 const DEFAULT_SRC = { cover: 'cover.png', minimal: 'minimal.png' };
@@ -119,7 +119,7 @@ const PRESETS = {
 
 /* ---------- state ---------- */
 const state = { items: [], cur: -1, cover: 0, coverManual: false, preset: 'pro', cat: 'all', hover: null, compare: false, busy: false, prepCount: 0, scoring: 0, applied: null, prog: '' };
-const ov = { cover: null, minimal: null };
+const ov = { cover: null, minimal: null, wiam: null };
 const defaults = { cover: null, minimal: null };
 let ver = 0, prepared = null, prepPromise = null, prepVer = -1, prepTimer = 0, placeholderCv = null, deferredInstall = null;
 
@@ -156,8 +156,10 @@ function getFilter() {
 }
 /* preview uses the draft; the final images always use what was applied to all */
 const getOpts = final => ({ fit: $('#fit').value, filter: final && state.applied ? filterFrom(state.applied) : getFilter() });
+const tplMode = () => { const el = $('#tplMode'); return el ? el.value : 'classic'; };
 const orderedIdx = () => {
   const n = state.items.length; if (!n) return [];
+  if (tplMode() === 'wiam') return state.items.map((_, i) => i);
   const c = Math.min(state.cover, n - 1);
   return [c, ...state.items.map((_, i) => i).filter(i => i !== c)];
 };
@@ -414,7 +416,7 @@ async function ensureMask(it, cv) {
   return it.maskP;
 }
 function* renderSteps(src, role, o, scale) {
-  const t = role === 'cover' ? ov.cover : ov.minimal;
+  const t = role === 'wiam' ? ov.wiam : role === 'cover' ? ov.cover : ov.minimal;
   const W = OUT_W, H = Math.round(W * t.naturalHeight / t.naturalWidth);
   const cv = document.createElement('canvas');
   cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
@@ -431,6 +433,7 @@ const renderPhoto = (src, role, o, scale) => runSync(renderSteps(src, role, o, s
 
 /* ---------- templates (default + custom) ---------- */
 const overlaysReady = (async () => {
+  try { ov.wiam = await loadImg(window.OSN_FRAME_WIAM); const tp = $('#tpWiam'); if (tp) tp.src = window.OSN_FRAME_WIAM; } catch (e) { ov.wiam = null; }
   for (const key of ['cover', 'minimal']) {
     try { defaults[key] = await loadImg(DEFAULT_SRC[key]); } catch (e) { defaults[key] = null; }
     let custom = null, data = null;
@@ -470,8 +473,8 @@ async function refresh() {
   const it = state.items[state.cur];
   const src = it ? await ensureWork(it) : placeholder();
   if (my !== token) return;
-  if (!ov.cover || !ov.minimal) { banner('⚠️ تعذّر تحميل القالب: الملفان cover.png و minimal.png غير موجودين في مستودع GitHub. ارفعهما ثم أعد فتح الصفحة.', 'error'); return; }
-  const role = !it || state.cur === state.cover ? 'cover' : 'minimal';
+  if (tplMode() === 'wiam' ? !ov.wiam : (!ov.cover || !ov.minimal)) { banner('⚠️ تعذّر تحميل القالب: الملفان cover.png و minimal.png غير موجودين في مستودع GitHub. ارفعهما ثم أعد فتح الصفحة.', 'error'); return; }
+  const role = tplMode() === 'wiam' ? 'wiam' : !it || state.cur === state.cover ? 'cover' : 'minimal';
   const opts = getOpts();
   const iso = opts.filter && opts.filter.iso;
   if (it && iso && iso.on && !state.compare) {
@@ -485,12 +488,13 @@ async function refresh() {
   if (state.compare) cap = 'قبل الفلتر (الصورة الأصلية داخل القالب)';
   else if (state.hover) cap = 'معاينة الفلتر: ' + PRESETS[state.hover].name;
   else if (!it) cap = 'معاينة تجريبية';
+  else if (role === 'wiam') cap = 'إطار الوئام الجديد (4:3) على كل الصور';
   else if (role === 'cover') cap = state.coverManual ? 'الغلاف (اخترتَه أنت): يحمل TRAINING الكبير' : 'الغلاف (اختيار تلقائي: الأوضح والأفضل إضاءة): يحمل TRAINING الكبير';
   else cap = 'القالب المينيماليست';
   if (isDirty() && !state.compare && !state.hover) cap += ' · معاينة على هذه الصورة فقط';
   $('#cap').textContent = cap;
   $('#empty').style.display = it ? 'none' : '';
-  $('#setCover').hidden = !(it && state.cur !== state.cover);
+  $('#setCover').hidden = tplMode() === 'wiam' || !(it && state.cur !== state.cover);
   $('#autoCover').hidden = !(it && state.coverManual && state.items.length > 1);
   $('#cmp').hidden = !it;
 }
@@ -692,11 +696,11 @@ async function buildPrepared(v0) {
     if (prepared) clearResults();
     $('#rgrid').replaceChildren(); resultFiles.length = 0; $('#rcount').textContent = '';
     await overlaysReady;
-    if (!ov.cover || !ov.minimal) throw new Error('ملفات القالب غير محمّلة');
+    if (tplMode() === 'wiam' ? !ov.wiam : (!ov.cover || !ov.minimal)) throw new Error('ملفات القالب غير محمّلة');
     const o = getOpts(true), q = +$('#quality').value / 100, order = orderedIdx(), files = [];
     for (let k = 0; k < order.length; k++) {
       if (v0 !== ver) return null;
-      const i = order[k], role = i === state.cover ? 'cover' : 'minimal';
+      const i = order[k], role = tplMode() === 'wiam' ? 'wiam' : i === state.cover ? 'cover' : 'minimal';
       const bmp = await loadBitmap(state.items[i].file);
       let oi = o;
       if (o.filter.iso && o.filter.iso.on) {
@@ -709,8 +713,8 @@ async function buildPrepared(v0) {
       if (!cv || v0 !== ver) return null;
       const blob = await toBlob(cv, q);
       if (v0 !== ver) return null;
-      const name = `OSN_${pad(k + 1)}${role === 'cover' ? '_cover' : ''}.jpg`;
-      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف' : `صورة ${k + 1}`, file: new File([blob], name, { type: 'image/jpeg' }) };
+      const name = `OSN_${pad(k + 1)}${role === 'cover' ? '_cover' : role === 'wiam' ? '_wiam' : ''}.jpg`;
+      const f = { srcIdx: i, name, blob, url: URL.createObjectURL(blob), label: role === 'cover' ? '⭐ الغلاف' : role === 'wiam' ? `إطار الوئام ${k + 1}` : `صورة ${k + 1}`, file: new File([blob], name, { type: 'image/jpeg' }) };
       files.push(f); addCard(f);
       $('#barFill').style.width = ((k + 1) / order.length * 100) + '%';
       state.prog = `${k + 1}/${order.length}`; setStatus(`جاري التجهيز ${state.prog}`); updateShareBtn();
@@ -738,8 +742,14 @@ const canShareFiles = files => { try { return !!(navigator.canShare && navigator
 function makeBatches(files, size) {
   if (!navigator.share) return null;
   let n = Math.max(1, Math.min(size || files.length, files.length));
-  /* Chrome on Android refuses more than 10 files per share ("Permission denied"), so respect canShare */
-  if (navigator.canShare) while (n > 1 && !canShareFiles(files.slice(0, n).map(f => f.file))) n = n > 10 ? 10 : n - 1;
+  /* Try the whole set first (50-52 photos in one share). Some browsers/Facebook cap the
+     number of files per share; canShare tells us the real limit, so binary-search the
+     largest batch this device accepts and split only if we must. */
+  if (navigator.canShare && !canShareFiles(files.slice(0, n).map(f => f.file))) {
+    let lo = 1, hi = n - 1;
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (canShareFiles(files.slice(0, mid).map(f => f.file))) lo = mid; else hi = mid - 1; }
+    n = lo;
+  }
   const out = []; for (let s0 = 0; s0 < files.length; s0 += n) out.push(files.slice(s0, s0 + n));
   return out;
 }
@@ -834,7 +844,7 @@ async function exportZip() {
 }
 
 /* ---------- persistence ---------- */
-const SAVE = ['fit', 'intensity', 'bri', 'con', 'sat', 'warm', 'grain', 'vig', 'sharp', 'quality', 'batch'];
+const SAVE = ['tplMode', 'fit', 'intensity', 'bri', 'con', 'sat', 'warm', 'grain', 'vig', 'sharp', 'quality', 'batch'];
 function save() {
   const d = {}; SAVE.forEach(id => { d[id] = $('#' + id).value; }); d.preset = state.preset;
   try { localStorage.setItem('osn-studio-v2', JSON.stringify(d)); } catch (e) { /* ignore */ }
@@ -875,7 +885,7 @@ function initInstall() {
 /* ---------- self-check: tells you which GitHub file is missing or old ---------- */
 const REQUIRED_IDS = ['files', 'drop', 'clear', 'count', 'strip', 'holder', 'cap', 'empty', 'presets', 'cats', 'cmp', 'setCover', 'autoCover',
   'shareAll', 'export', 'status', 'barFill', 'rgrid', 'results', 'resClear', 'saveAll', 'installBtn', 'iosHint', 'fit', 'quality', 'intensity', 'bri', 'con',
-  'sat', 'warm', 'grain', 'sharp', 'vig', 'batch', 'isoOn', 'isoStyle', 'openViewer', 'dockView', 'viewer', 'vImg', 'vOrig', 'vThumbs', 'rcount', 'isoBlur', 'isoPop', 'isoDim', 'isoPanel', 'isoBtn', 'tpCover', 'tpMin', 'coverFile', 'minFile', 'coverClear', 'minClear'];
+  'sat', 'warm', 'grain', 'sharp', 'vig', 'batch', 'isoOn', 'isoStyle', 'openViewer', 'dockView', 'viewer', 'vImg', 'vOrig', 'vThumbs', 'rcount', 'isoBlur', 'isoPop', 'isoDim', 'isoPanel', 'isoBtn', 'tpCover', 'tpMin', 'coverFile', 'minFile', 'coverClear', 'minClear', 'tplMode', 'tpWiam'];
 async function checkFiles() {
   if (!/^https?:$/.test(location.protocol) || navigator.onLine === false) return;
   const missingOf = async list => {
@@ -884,7 +894,7 @@ async function checkFiles() {
     return out;
   };
   const [need, opt] = await Promise.all([
-    missingOf(['cover.png', 'minimal.png', 'crest.png', 'style.css']),
+    missingOf(['cover.png', 'minimal.png', 'crest.png', 'style.css', 'frame-data.js']),
     missingOf(['jszip.min.js', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'favicon.png'])
   ]);
   if (need.length) banner('⚠️ ملفات ناقصة في مستودع GitHub: ' + need.join('، ') + '. ارفعها من ملف ZIP ثم أعد فتح الصفحة.', 'error');
@@ -920,6 +930,7 @@ function init() {
     syncOutputs(); save();
     if (FILTER_IDS.includes(id)) onDraftChange();
     else if (id === 'quality') { ver++; updateShareBtn(); schedulePrep(); }
+    else if (id === 'tplMode') changed();
     else if (id === 'batch') { if (prepared) { prepared.batches = null; prepared.batch = 0; prepared.size = null; } updateShareBtn(); }
     else changed();
   }));

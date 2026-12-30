@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#07090d">
-<meta name="osn-version" content="8">
+<meta name="osn-version" content="9">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 <script>
 window.osnBanner=function(msg,level){
   var make=function(){
@@ -53,7 +53,15 @@ window.osnBanner=function(msg,level){
       <div class="tpls">
         <figure><img id="tpCover" src="cover.png" alt=""><figcaption>الغلاف (صورة واحدة)</figcaption></figure>
         <figure><img id="tpMin" src="minimal.png" alt=""><figcaption>المينيماليست (البقية)</figcaption></figure>
+        <figure><img id="tpWiam" alt=""><figcaption>إطار الوئام (كل الصور)</figcaption></figure>
       </div>
+      <label class="fld"><span>القالب المستعمل</span>
+        <select id="tplMode">
+          <option value="classic" selected>الغلاف + المينيماليست</option>
+          <option value="wiam">إطار الوئام الجديد — على كل الصور (4:3)</option>
+        </select>
+      </label>
+      <p class="hint">إطار الوئام بنفس حجم الصورة المرسلة (4:3): اختر صورك ويُطبَّق الإطار عليها كلها.</p>
       <div class="fld">
         <span>غلاف مخصص (PNG بوسط شفاف)</span>
         <div class="row">
@@ -81,14 +89,16 @@ window.osnBanner=function(msg,level){
       <label class="rng"><span>الجودة</span><input type="range" id="quality" min="60" max="100" value="92"><output></output></label>
       <label class="fld"><span>عدد الصور في كل مشاركة</span>
         <select id="batch">
-          <option value="999" selected>الكل (كل الصور دفعة واحدة)</option>
+          <option value="999" selected>الكل (حتى 52 صورة دفعة واحدة)</option>
+          <option value="52">52 صورة</option>
+          <option value="20">20 صورة</option>
           <option value="10">10 صور</option>
           <option value="5">5 صور</option>
           <option value="3">3 صور</option>
           <option value="1">صورة واحدة</option>
         </select>
       </label>
-      <p class="hint">إن رفض التطبيق المختار عددًا كبيرًا من الصور فقلّل هذا الرقم. كل المعالجة داخل متصفحك، والصور لا تُرفع لأي خادم.</p>
+      <p class="hint">زر المشاركة يحاول إرسال الكل دفعة واحدة (50–52 صورة). إن حدّد المتصفح أو فيسبوك العدد، يقسّمها التطبيق تلقائيًا على دفعات، أو اضغط «حفظ الكل في المعرض» ثم اختر كل الصور معًا داخل فيسبوك. كل المعالجة داخل متصفحك، والصور لا تُرفع لأي خادم.</p>
     </section>
   </aside>
 
@@ -185,10 +195,11 @@ window.osnBanner=function(msg,level){
 </div>
 
 <script src="jszip.min.js"></script>
-<script src="app.js?v=8"></script>
+<script src="frame-data.js?v=9"></script>
+<script src="app.js?v=9"></script>
 <script>
 (function(){
-  if(window.OSN_VERSION==='8')return;
+  if(window.OSN_VERSION==='9')return;
   var show=function(){window.osnBanner&&window.osnBanner('\u26a0\ufe0f ملف app.js في GitHub قديم أو غير مرفوع. ارفع app.js الجديد من ملف ZIP ثم أعد فتح الصفحة.','error');};
   var tried=false;try{tried=sessionStorage.getItem('osn-heal')==='1';}catch(e){}
   if(tried||!('serviceWorker' in navigator)||!window.caches){show();return;}
